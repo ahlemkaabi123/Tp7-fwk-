@@ -1,33 +1,57 @@
 import java.lang.foreign.*;
-import java.lang.invoke.*;
-import java.nio.file.Path;
+import java.lang.invoke.MethodHandle;
 import java.util.Arrays;
+import static java.lang.foreign.ValueLayout.*;
 
 public class StatModuleFFM {
-
-    private final SymbolLookup libLookup;
-
-    public StatModuleFFM(String libPath) throws Exception {
-        System.load(Path.of(libPath).toAbsolutePath().toString()); 
-        libLookup = SymbolLookup.loaderLookup(); 
-    }
-
-    private double callAvg(double[] data) throws Throwable {
-        try (ResourceScope scope = ResourceScope.newConfinedScope()) {
-            MemorySegment array = MemorySegment.ofArray(data);
-            MethodHandle mh = Linker.nativeLinker().downcallHandle(
-                    libLookup.find("avg_c").orElseThrow(),
-                    FunctionDescriptor.of(ValueLayout.JAVA_DOUBLE, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)
-            );
-            return (double) mh.invoke(array.address(), data.length);
-        }
-    }
-
     public static void main(String[] args) throws Throwable {
-        StatModuleFFM sm = new StatModuleFFM("libmodule.so");
-        double[] data = {1, 2, 3, 4, 5};
+        System.load("/home/ahlem/TP7-fwk/Mini-projet/libmodule.so");
+        Linker linker = Linker.nativeLinker();
+        SymbolLookup lookup = SymbolLookup.loaderLookup();
 
-        double avg = sm.callAvg(data);
-        System.out.println("Average (FFM): " + avg);
+        double[] data = {1.0, 2.0, 3.0, 4.0, 5.0};
+
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment seg = arena.allocateFrom(JAVA_DOUBLE, data);
+
+            MethodHandle avgHandle = linker.downcallHandle(
+                    lookup.find("avg").orElseThrow(),
+                    FunctionDescriptor.of(JAVA_DOUBLE, ADDRESS, JAVA_INT)
+            );
+            double avg = (double) avgHandle.invoke(seg, data.length);
+            System.out.println("FFM - Moyenne: " + avg);
+
+            MethodHandle varHandle = linker.downcallHandle(
+                    lookup.find("var").orElseThrow(),
+                    FunctionDescriptor.of(JAVA_DOUBLE, ADDRESS, JAVA_INT)
+            );
+            double var = (double) varHandle.invoke(seg, data.length);
+            System.out.println("FFM - Variance: " + var);
+
+            MethodHandle medianHandle = linker.downcallHandle(
+                    lookup.find("median").orElseThrow(),
+                    FunctionDescriptor.of(JAVA_DOUBLE, ADDRESS, JAVA_INT)
+            );
+            double median = (double) medianHandle.invoke(seg, data.length);
+            System.out.println("FFM - Médiane: " + median);
+        }
+
+        double[] signal = {1, 2, 3, 4, 5};
+        double[] kernel = {0.5, 0.5};
+
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment s = arena.allocateFrom(JAVA_DOUBLE, signal);
+            MemorySegment k = arena.allocateFrom(JAVA_DOUBLE, kernel);
+            MemorySegment out = arena.allocateFrom(JAVA_DOUBLE, signal.length);
+
+            MethodHandle convolveHandle = linker.downcallHandle(
+                    lookup.find("convolve").orElseThrow(),
+                    FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS)
+            );
+            convolveHandle.invoke(s, signal.length, k, kernel.length, out);
+
+            double[] result = out.toArray(JAVA_DOUBLE);
+            System.out.println("FFM - Convolution: " + Arrays.toString(result));
+        }
     }
 }
